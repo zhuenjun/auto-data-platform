@@ -1,0 +1,63 @@
+# 合并子编排：SeaTunnel 见 `docker/seatunnel/docker-compose.yml`（需 Docker Compose v2.20+ 的 `include`）。
+include:
+  - seatunnel/docker-compose.yml
+  - neo4j/docker-compose.yml
+  - starrocks/docker-compose.yml
+
+services:
+  mysql:
+    image: ${MYSQL_IMAGE:-swr.cn-east-3.myhuaweicloud.com/auto-data-platform/auto-data-platform-mysql:v1}
+    container_name: adp-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: auto_data_platform
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - ./mysqlData:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 25s
+    restart: unless-stopped
+    ports:
+      - "3306:3306"
+
+  auto-data-platform:
+    image: ${SERVER_IMAGE:-swr.cn-east-3.myhuaweicloud.com/auto-data-platform/auto-data-platform-server:v1}
+    container_name: adp-server
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/auto_data_platform?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      LICENSE_PUBLIC_KEY_PEM_PATH: /app/public-key.pem
+
+      #必填，不想用SEATUNNEL，可以是LOCAL
+      PLATFORM_DATA_SYNC_ENGINE_TYPE: SEATUNNEL
+      PLATFORM_DATA_SYNC_SEATUNNEL_URL: http://seatunnel-master:8080
+      PLATFORM_LINEAGE_NEO4J_URI: bolt://neo4j:7687
+      PLATFORM_LINEAGE_NEO4J_USERNAME: neo4j
+      PLATFORM_LINEAGE_NEO4J_PASSWORD: Neo4j123456
+      PLATFORM_LINEAGE_NEO4J_DATABASE: neo4j
+
+      PLATFORM_WAREHOUSE_ENGINE_ENGINE_TYPE: STARROCKS
+      #StarRocks FE host address
+      PLATFORM_WAREHOUSE_ENGINE_HOST: starrocks-fe
+      #MySQL protocol port
+      PLATFORM_WAREHOUSE_ENGINE_PORT: 9030
+      #FE HTTP port
+      PLATFORM_WAREHOUSE_ENGINE_HTTP_PORT: 8030
+      PLATFORM_WAREHOUSE_ENGINE_DATABASE_NAME: warehouse
+      PLATFORM_WAREHOUSE_ENGINE_USERNAME: root
+      PLATFORM_WAREHOUSE_ENGINE_PASSWORD: root
+    volumes:
+      - ./public-key.pem:/app/public-key.pem:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped

@@ -1,0 +1,93 @@
+x-starrocks-common-env: &starrocks-common-env
+  TZ: Asia/Shanghai
+
+services:
+  starrocks-fe:
+    image: starrocks/fe-ubuntu:latest
+    container_name: starrocks-fe
+    hostname: starrocks-fe
+    ports:
+      - "8030:8030"   # FE HTTP
+      - "9020:9020"   # FE RPC
+      - "9030:9030"   # FE MySQL protocol
+    environment:
+      <<: *starrocks-common-env
+      FE_SERVICE: frontend
+    command:
+      - /bin/bash
+      - -c
+      - |
+        ulimit -n 65535
+        exec /opt/starrocks/fe/bin/start_fe.sh --helper=
+    volumes:
+      - ./fe-meta:/opt/starrocks/fe/meta
+      - ./fe-log:/opt/starrocks/fe/log
+      - ./fe-conf/fe.conf:/opt/starrocks/fe/conf/fe.conf:ro
+      - ./fe-dump:/opt/starrocks/fe/dump
+    healthcheck:
+      test: ["CMD-SHELL", "bash -lc 'exec 3<>/dev/tcp/127.0.0.1/9030'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    restart: unless-stopped
+
+  starrocks-be:
+    image: starrocks/be-ubuntu:latest
+    container_name: starrocks-be
+    hostname: starrocks-be
+    depends_on:
+      starrocks-fe:
+        condition: service_healthy
+    ports:
+      - "8040:8040"   # BE HTTP
+      - "8041:8041"   # BE HTTP
+      - "9050:9050"   # BE heartbeat
+      - "9060:9060"   # BE brpc
+    environment:
+      <<: *starrocks-common-env
+      FE_HOST: starrocks-fe
+    command:
+      - /bin/bash
+      - -c
+      - |
+        ulimit -n 65535
+        exec /opt/starrocks/be/bin/start_be.sh
+    volumes:
+      - ./be-storage:/opt/starrocks/be/storage
+      - ./be-spill:/opt/starrocks/be/spill
+      - ./be-log:/opt/starrocks/be/log
+      - ./be-conf/be.conf:/opt/starrocks/be/conf/be.conf:ro
+      - ./be-dump:/opt/starrocks/be/dump
+    restart: unless-stopped
+
+  starrocks-init:
+    image: starrocks/fe-ubuntu:latest
+    container_name: starrocks-init
+    depends_on:
+      starrocks-fe:
+        condition: service_healthy
+      starrocks-be:
+        condition: service_started
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -euo pipefail
+        echo "Waiting for StarRocks FE to become ready..."
+        until mysql -h starrocks-fe -P 9030 -uroot -e "SELECT 1" >/dev/null 2>&1; do
+          sleep 5
+        done
+        echo "Registering BE with FE..."
+        mysql -h starrocks-fe -P 9030 -uroot -e "ALTER SYSTEM ADD BACKEND \"starrocks-be:9050\";" || true
+        echo "Setting root password..."
+        mysql -h starrocks-fe -P 9030 -uroot -e "SET PASSWORD = PASSWORD('${STARROCKS_ROOT_PASSWORD:-root}');"
+        echo "Initializing StarRocks database..."
+        mysql -h starrocks-fe -P 9030 -uroot -p"${STARROCKS_ROOT_PASSWORD:-root}" < /init.sql
+        echo "StarRocks database initialization completed."
+    environment:
+      <<: *starrocks-common-env
+      STARROCKS_ROOT_PASSWORD: ${STARROCKS_ROOT_PASSWORD:-root}
+    volumes:
+      - ./init.sql:/init.sql:ro
+    restart: "no"

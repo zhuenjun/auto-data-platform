@@ -1,0 +1,47 @@
+x-seatunnel:
+  member_list: &seatunnel_member_list "adp-seatunnel-master:5801,adp-seatunnel-worker-1:5801,adp-seatunnel-worker-2:5801"
+
+services:
+  seatunnel-master:
+    image: apache/seatunnel:2.3.13
+    container_name: adp-seatunnel-master
+    hostname: adp-seatunnel-master
+    environment:
+      ST_DOCKER_MEMBER_LIST: *seatunnel_member_list
+    command: ["/bin/sh", "-c", "exec /opt/seatunnel/bin/seatunnel-cluster.sh -r master"]
+    volumes:
+      - ./seatunnel.yaml:/opt/seatunnel/config/seatunnel.yaml:ro
+    ports:
+      - "5801:5801"
+      - "8088:8080"
+    restart: unless-stopped
+
+  seatunnel-worker_1:
+    image: apache/seatunnel:2.3.13
+    container_name: adp-seatunnel-worker-1
+    hostname: adp-seatunnel-worker-1
+    environment:
+      ST_DOCKER_MEMBER_LIST: *seatunnel_member_list
+    command: ["/bin/sh", "-c", "exec /opt/seatunnel/bin/seatunnel-cluster.sh -r worker"]
+    volumes:
+      - ./seatunnel.yaml:/opt/seatunnel/config/seatunnel.yaml:ro
+    depends_on:
+      - seatunnel-master
+    ports:
+      - "5802:5801"
+    restart: unless-stopped
+
+  seatunnel-worker_2:
+    image: apache/seatunnel:2.3.13
+    container_name: adp-seatunnel-worker-2
+    hostname: adp-seatunnel-worker-2
+    environment:
+      ST_DOCKER_MEMBER_LIST: *seatunnel_member_list
+    command: ["/bin/sh", "-c", "exec /opt/seatunnel/bin/seatunnel-cluster.sh -r worker"]
+    volumes:
+      - ./seatunnel.yaml:/opt/seatunnel/config/seatunnel.yaml:ro
+    depends_on:
+      - seatunnel-master
+    ports:
+      - "5803:5801"
+    restart: unless-stopped
